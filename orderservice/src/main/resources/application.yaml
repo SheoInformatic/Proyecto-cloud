@@ -53,3 +53,10 @@ faster360:
     topics:
       events: faster360.orders.events
       analytics: faster360.orders.analytics
+
+# Seguridad: los JWT se verifican contra las claves públicas de Google Identity Platform
+faster360.security:
+  firebase-project-id: ${FIREBASE_PROJECT_ID:cloud-511800}
+  allowed-tenants: ${ALLOWED_TENANTS:OmarNieto-npke9,SergioVelasquez-dnfj9}
+  admin-emails: ${ADMIN_EMAILS:om.nieto@duocuc.cl}
+  operator-emails: ${OPERATOR_EMAILS:}

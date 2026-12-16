@@ -1,26 +1,16 @@
 package com.faster360.kafkaadminservice.security;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Valida el JWT emitido por el IDaaS (GCP Identity Platform / Google OAuth) para la API de
- * administración. Es más estricto que el validador de orderservice: exige exp, iss y email,
- * y solo autoriza a las cuentas listadas como administradoras.
- *
- * Limitación conocida (igual que orderservice): no verifica la firma criptográfica contra las
- * claves públicas (JWKS) de Google; valida estructura y claims.
+ * Autentica y autoriza el acceso a la API de administración: el JWT debe estar firmado por
+ * Google Cloud Identity Platform (ver {@link GoogleJwtVerifier}) y la cuenta debe estar entre las
+ * administradoras (rol ADMIN).
  */
 @Component
 public class JwtAdminValidator {
@@ -33,12 +23,12 @@ public class JwtAdminValidator {
         static Outcome forbidden(String email, String reason) { return new Outcome(Result.FORBIDDEN, email, reason); }
     }
 
-    private static final Logger log = LoggerFactory.getLogger(JwtAdminValidator.class);
-    private static final JsonMapper MAPPER = JsonMapper.builder().build();
-
+    private final GoogleJwtVerifier verifier;
     private final Set<String> adminEmails;
 
-    public JwtAdminValidator(@Value("${faster360.security.admin-emails}") String adminEmails) {
+    public JwtAdminValidator(GoogleJwtVerifier verifier,
+                             @Value("${faster360.security.admin-emails}") String adminEmails) {
+        this.verifier = verifier;
         this.adminEmails = Arrays.stream(adminEmails.split(","))
                 .map(s -> s.trim().toLowerCase())
                 .filter(s -> !s.isEmpty())
@@ -46,52 +36,15 @@ public class JwtAdminValidator {
     }
 
     public Outcome validate(String token) {
-        if (token == null || token.isBlank()) {
-            return Outcome.unauthenticated("Token ausente");
-        }
+        GoogleJwtVerifier.Claims claims;
         try {
-            String[] parts = token.split("\\.");
-            if (parts.length != 3 || parts[2].isEmpty()) {
-                return Outcome.unauthenticated("Estructura JWT inválida");
-            }
-
-            JsonNode header = decode(parts[0]);
-            String alg = header.path("alg").asString("");
-            if (alg.isBlank() || alg.equalsIgnoreCase("none")) {
-                return Outcome.unauthenticated("Algoritmo de firma no aceptado");
-            }
-
-            JsonNode payload = decode(parts[1]);
-
-            if (!payload.hasNonNull("exp") || Instant.now().getEpochSecond() > payload.get("exp").asLong()) {
-                return Outcome.unauthenticated("Token expirado o sin 'exp'");
-            }
-
-            String iss = payload.path("iss").asString("");
-            if (!(iss.contains("securetoken.google.com") || iss.contains("accounts.google.com"))) {
-                return Outcome.unauthenticated("Emisor no confiable");
-            }
-
-            String email = payload.path("email").asString("").trim().toLowerCase();
-            if (email.isEmpty() || !email.contains("@")) {
-                return Outcome.unauthenticated("Token sin 'email'");
-            }
-            if (payload.has("email_verified") && !payload.get("email_verified").asBoolean(false)) {
-                return Outcome.unauthenticated("Correo no verificado");
-            }
-
-            if (!adminEmails.contains(email)) {
-                return Outcome.forbidden(email, "La cuenta no tiene rol de administrador");
-            }
-            return Outcome.ok(email);
-        } catch (Exception e) {
-            log.warn("JWT no procesable: {}", e.getMessage());
-            return Outcome.unauthenticated("Token no procesable");
+            claims = verifier.verify(token);
+        } catch (GoogleJwtVerifier.InvalidTokenException e) {
+            return Outcome.unauthenticated(e.getMessage());
         }
-    }
-
-    private JsonNode decode(String segment) {
-        byte[] bytes = Base64.getUrlDecoder().decode(segment);
-        return MAPPER.readTree(new String(bytes, StandardCharsets.UTF_8));
+        if (!adminEmails.contains(claims.email())) {
+            return Outcome.forbidden(claims.email(), "La cuenta no tiene rol de administrador");
+        }
+        return Outcome.ok(claims.email());
     }
 }

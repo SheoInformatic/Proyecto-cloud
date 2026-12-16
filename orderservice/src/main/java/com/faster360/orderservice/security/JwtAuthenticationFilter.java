@@ -45,12 +45,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             String jwt = authHeader.substring(7);
 
-            if (!tokenValidator.validateToken(jwt)) {
+            var user = tokenValidator.authenticate(jwt);
+            if (user.isEmpty()) {
                 response.setStatus(HttpStatus.UNAUTHORIZED.value());
                 response.setContentType("application/json");
                 response.getWriter().write("{\"error\": \"Acceso no autorizado: Token JWT inválido o expirado\"}");
                 return;
             }
+            request.setAttribute(AuthenticatedUser.REQUEST_ATTRIBUTE, user.get());
         }
 
         filterChain.doFilter(request, response);
